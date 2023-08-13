@@ -1,0 +1,995 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>cron: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/zhenzou/executors/cron/cron.go (100.0%)</option>
+				
+				<option value="file1">github.com/zhenzou/executors/cron/dispatcher.go (97.9%)</option>
+				
+				<option value="file2">github.com/zhenzou/executors/executors.go (100.0%)</option>
+				
+				<option value="file3">github.com/zhenzou/executors/future_task.go (75.7%)</option>
+				
+				<option value="file4">github.com/zhenzou/executors/pool_executor.go (60.0%)</option>
+				
+				<option value="file5">github.com/zhenzou/executors/routine/go.go (100.0%)</option>
+				
+				<option value="file6">github.com/zhenzou/executors/schedule_executor.go (75.6%)</option>
+				
+				<option value="file7">github.com/zhenzou/executors/sleeper/sleepter.go (100.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package cron
+
+import (
+        "sync/atomic"
+        "time"
+
+        "github.com/aptible/supercronic/cronexpr"
+)
+
+type task[T any] struct {
+        ID          int32
+        Expr        *cronexpr.Expression
+        Task        T
+        LastRunTime time.Time
+        NextRunTime time.Time
+        Location    *time.Location
+
+        nowFn func() time.Time
+}
+
+var (
+        taskIdGenerator atomic.Int32
+)
+
+func nextTaskID() int32 <span class="cov8" title="1">{
+        return taskIdGenerator.Add(1)
+}</span>
+
+func newTask[T any](r T, expr *cronexpr.Expression, location *time.Location, nowFn func() time.Time) *task[T] <span class="cov8" title="1">{
+        task := &amp;task[T]{
+                ID:          nextTaskID(),
+                Expr:        expr,
+                Task:        r,
+                NextRunTime: nowFn(),
+                nowFn:       nowFn,
+                Location:    location,
+        }
+
+        task.scheduleNextRun()
+
+        return task
+}</span>
+
+func (t *task[T]) now() time.Time <span class="cov8" title="1">{
+        if t.nowFn == nil </span><span class="cov8" title="1">{
+                return time.Now()
+        }</span>
+        <span class="cov8" title="1">return t.nowFn()</span>
+}
+
+func (t *task[T]) ready() bool <span class="cov8" title="1">{
+        return !t.NextRunTime.After(t.now().In(t.Location))
+}</span>
+
+func (t *task[T]) scheduleNextRun() <span class="cov8" title="1">{
+        t.LastRunTime = t.NextRunTime
+        t.NextRunTime = t.Expr.Next(t.LastRunTime.In(t.Location)).Truncate(time.Second)
+}</span>
+
+func (t *task[T]) untilNextRun() time.Duration <span class="cov8" title="1">{
+        if t.ready() </span><span class="cov8" title="1">{
+                return 0
+        }</span>
+        <span class="cov8" title="1">return t.NextRunTime.Sub(t.now()).Truncate(time.Second)</span>
+}
+
+type Dispatcher[T any] interface {
+        // AddTask return func to remove task
+        AddTask(r T, expr *cronexpr.Expression, location *time.Location) func()
+
+        Shutdown()
+
+        // GetReadyTask get ready task chain
+        GetReadyTask() &lt;-chan T
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package cron
+
+import (
+        "log/slog"
+        "sync"
+        "time"
+
+        "github.com/aptible/supercronic/cronexpr"
+        "github.com/zyedidia/generic/heap"
+
+        "github.com/zhenzou/executors/routine"
+        "github.com/zhenzou/executors/sleeper"
+)
+
+func NewDispatcher[T any](logger *slog.Logger) Dispatcher[T] <span class="cov8" title="1">{
+        return &amp;dispatcher[T]{
+                heap:      heap.New[*task[T]](taskLessThan[T]),
+                locker:    &amp;sync.Mutex{},
+                readyChan: make(chan T, 1),
+                close:     make(chan struct{}, 1),
+                logger:    logger,
+                sleeper:   sleeper.NewSleeper(),
+                nowFn:     time.Now,
+        }
+}</span>
+
+func taskLessThan[T any](a, b *task[T]) bool <span class="cov8" title="1">{
+        return a.NextRunTime.Before(b.NextRunTime)
+}</span>
+
+type dispatcher[T any] struct {
+        heap      *heap.Heap[*task[T]]
+        locker    sync.Locker
+        readyChan chan T
+        close     chan struct{}
+        closed    bool
+        loopOnce  sync.Once
+        logger    *slog.Logger
+        sleeper   sleeper.Sleeper
+        nowFn     func() time.Time
+}
+
+func (d *dispatcher[T]) AddTask(r T, expr *cronexpr.Expression, location *time.Location) func() <span class="cov8" title="1">{
+        t := newTask(r, expr, location, d.nowFn)
+
+        d.locker.Lock()
+        defer d.locker.Unlock()
+
+        d.heap.Push(t)
+
+        d.sleeper.Wakeup()
+
+        return d.getRemoveFunc(t)
+}</span>
+
+func (d *dispatcher[T]) Shutdown() <span class="cov8" title="1">{
+        close(d.close)
+        d.sleeper.Wakeup()
+}</span>
+
+func (d *dispatcher[T]) getRemoveFunc(t *task[T]) func() <span class="cov8" title="1">{
+        return func() </span><span class="cov8" title="1">{ d.removeTask(t) }</span>
+}
+
+func (d *dispatcher[T]) removeTask(t *task[T]) <span class="cov8" title="1">{
+        d.locker.Lock()
+        defer d.locker.Unlock()
+
+        var tasks []*task[T]
+
+        for </span><span class="cov8" title="1">{
+                task, ok := d.heap.Pop()
+                if !ok </span><span class="cov8" title="1">{
+                        break</span>
+                }
+                <span class="cov8" title="1">if task.ID == t.ID </span><span class="cov8" title="1">{
+                        continue</span>
+                }
+                <span class="cov8" title="1">tasks = append(tasks, task)</span>
+        }
+
+        <span class="cov8" title="1">d.heap = heap.FromSlice[*task[T]](taskLessThan[T], tasks)</span>
+}
+
+func (d *dispatcher[T]) GetReadyTask() &lt;-chan T <span class="cov8" title="1">{
+        d.loopOnce.Do(d.loopTakeReadyTask)
+        return d.readyChan
+}</span>
+
+func (d *dispatcher[T]) loopTakeReadyTask() <span class="cov8" title="1">{
+        routine.GoWithRecovery(d.logger, func() </span><span class="cov8" title="1">{
+                for </span><span class="cov8" title="1">{
+                        select </span>{
+                        case &lt;-d.close:<span class="cov8" title="1">
+                                d.logger.Info("dispatcher closed")
+                                close(d.readyChan)
+                                d.closed = true
+                                return</span>
+                        default:<span class="cov8" title="1">
+                                duration, take := d.takeReadyTask()
+                                if !take </span><span class="cov8" title="1">{
+                                        d.sleeper.Sleep(duration)
+                                }</span>
+                        }
+                }
+        }, d.loopTakeReadyTask)
+}
+
+const (
+        maxYieldDuration = 10 * time.Minute
+)
+
+func getYieldDuration[T any](t *task[T]) time.Duration <span class="cov8" title="1">{
+        return min(maxYieldDuration, t.untilNextRun())
+}</span>
+
+// will return yield time if false
+// will return 0 if true
+func (d *dispatcher[T]) takeReadyTask() (time.Duration, bool) <span class="cov8" title="1">{
+        d.locker.Lock()
+        defer d.locker.Unlock()
+
+        t, ok := d.heap.Peek()
+
+        if !ok </span><span class="cov0" title="0">{
+                return maxYieldDuration, false
+        }</span>
+        <span class="cov8" title="1">if !t.ready() </span><span class="cov8" title="1">{
+                return getYieldDuration(t), false
+        }</span>
+
+        <span class="cov8" title="1">_, _ = d.heap.Pop()
+        t.scheduleNextRun()
+        d.heap.Push(t)
+
+        select </span>{
+        case d.readyChan &lt;- t.Task:<span class="cov8" title="1"></span>
+        default:<span class="cov8" title="1"></span>
+        }
+        <span class="cov8" title="1">return 0, true</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package executors
+
+import (
+        "context"
+        "errors"
+        "fmt"
+        "time"
+)
+
+var (
+        ErrRejectedExecution   = errors.New("rejected execution")
+        ErrShutdown            = errors.New("shutdown")
+        ErrInvalidCronExpr     = errors.New("invalid corn expr")
+        ErrInvalidCronTimezone = errors.New("invalid corn timezone")
+)
+
+type CancelFunc = func()
+
+type ErrPanic struct {
+        Cause interface{}
+}
+
+func (e ErrPanic) Error() string <span class="cov8" title="1">{
+        return fmt.Sprintf("%v", e.Cause)
+}</span>
+
+type Runnable interface {
+        Run(ctx context.Context)
+}
+
+type Callable[T any] interface {
+        Call(ctx context.Context) (T, error)
+}
+
+type RunnableFunc func(ctx context.Context)
+
+func (r RunnableFunc) Run(ctx context.Context) <span class="cov8" title="1">{
+        r(ctx)
+}</span>
+
+type CallableFunc[T any] func(ctx context.Context) (T, error)
+
+func (c CallableFunc[T]) Call(ctx context.Context) (T, error) <span class="cov8" title="1">{
+        return c(ctx)
+}</span>
+
+type Executor interface {
+        // Execute execute a task in background
+        // Will return ErrShutdown if shutdown already
+        // Will return ErrRejectedExecution if task out of cap
+        Execute(Runnable) error
+
+        // Shutdown shutdown the executor
+        // Will wait the queued task to be finish
+        Shutdown(ctx context.Context) error
+}
+
+type ExecutorService[T any] interface {
+        Executor
+
+        // Submit execute a task with result async, and can get the task result via get
+        Submit(callable Callable[T]) (Future[T], error)
+}
+
+type CRONRule struct {
+        // Expr cron expr
+        Expr string `json:"expr,omitempty"`
+
+        // Timezone default UTC
+        Timezone string `json:"timezone,omitempty"`
+}
+
+type ScheduledExecutor interface {
+        Executor
+        // Schedule run a one time task after delay duration
+        Schedule(r Runnable, delay time.Duration) (CancelFunc, error)
+
+        // ScheduleAtFixRate schedule a periodic task in fixed rate
+        ScheduleAtFixRate(r Runnable, period time.Duration) (CancelFunc, error)
+
+        // ScheduleAtCronRate schedule at periodic cron task
+        ScheduleAtCronRate(r Runnable, rule CRONRule) (CancelFunc, error)
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package executors
+
+import (
+        "context"
+        "fmt"
+        "sync/atomic"
+)
+
+type ErrInvalidState struct {
+        state uint32
+}
+
+func (e ErrInvalidState) Error() string <span class="cov0" title="0">{
+        switch e.state </span>{
+        case _StateNew:<span class="cov0" title="0">
+                return "state:new"</span>
+        case _StateCompleting:<span class="cov0" title="0">
+                return "state:completing"</span>
+        case _StateNormal:<span class="cov0" title="0">
+                return "state:normal"</span>
+        case _StateCanceled:<span class="cov0" title="0">
+                return "state:canceled"</span>
+        case _StateError:<span class="cov0" title="0">
+                return "state:error"</span>
+        default:<span class="cov0" title="0">
+                return fmt.Sprintf("unknown state %d", e.state)</span>
+        }
+}
+
+const (
+        _StateNew uint32 = iota
+        _StateCompleting
+        _StateNormal
+        _StateCanceled
+        _StateError
+)
+
+type FutureTask[T any] struct {
+        val        T
+        err        error
+        callable   Callable[T]
+        closeCh    chan struct{}
+        state      uint32
+        cancelFunc context.CancelFunc
+        thenFunc   ThenFunction[T]
+        catchFunc  CatchFunction
+}
+
+func NewFutureTask[T any](callable Callable[T]) *FutureTask[T] <span class="cov8" title="1">{
+        return &amp;FutureTask[T]{
+                callable: callable,
+                closeCh:  make(chan struct{}),
+                state:    _StateNew,
+        }
+}</span>
+
+// Run implement runnable
+func (f *FutureTask[T]) Run(ctx context.Context) <span class="cov8" title="1">{
+        if f.state != _StateNew </span><span class="cov0" title="0">{
+                return
+        }</span>
+
+        <span class="cov8" title="1">ctx, f.cancelFunc = context.WithCancel(ctx)
+        val, err := f.callable.Call(ctx)
+        if err != nil </span><span class="cov8" title="1">{
+                f.completeError(err)
+                return
+        }</span>
+        <span class="cov8" title="1">f.completeValue(val)</span>
+}
+
+func (f *FutureTask[T]) Get(ctx context.Context) (T, error) <span class="cov8" title="1">{
+        if f.Completed() </span><span class="cov8" title="1">{
+                return f.report(atomic.LoadUint32(&amp;f.state))
+        }</span>
+        <span class="cov8" title="1">select </span>{
+        case &lt;-ctx.Done():<span class="cov0" title="0">
+                f.cancelCallable()
+                return f.val, ctx.Err()</span>
+        case &lt;-f.closeCh:<span class="cov8" title="1">
+                return f.report(atomic.LoadUint32(&amp;f.state))</span>
+        }
+}
+
+func (f *FutureTask[T]) Then(thenFunc ThenFunction[T]) Future[T] <span class="cov8" title="1">{
+        f.thenFunc = thenFunc
+        if f.Completed() </span><span class="cov0" title="0">{
+                f.postComplete()
+        }</span>
+        <span class="cov8" title="1">return f</span>
+}
+
+func (f *FutureTask[T]) Catch(catchFunc CatchFunction) Future[T] <span class="cov8" title="1">{
+        f.catchFunc = catchFunc
+        if f.Completed() </span><span class="cov0" title="0">{
+                f.postComplete()
+        }</span>
+        <span class="cov8" title="1">return f</span>
+}
+
+func (f *FutureTask[T]) report(state uint32) (T, error) <span class="cov8" title="1">{
+        switch state </span>{
+        case _StateNormal:<span class="cov8" title="1">
+                return f.val, nil</span>
+        case _StateCanceled:<span class="cov8" title="1">
+                return f.val, ErrFutureCanceled</span>
+        case _StateError:<span class="cov8" title="1">
+                return f.val, f.err</span>
+        }
+        <span class="cov0" title="0">panic(ErrInvalidState{state: f.state})</span>
+}
+
+func (f *FutureTask[T]) completeValue(val T) <span class="cov8" title="1">{
+        state := &amp;f.state
+        if atomic.CompareAndSwapUint32(state, _StateNew, _StateCompleting) </span><span class="cov8" title="1">{
+                f.val = val
+                atomic.StoreUint32(state, _StateNormal)
+                close(f.closeCh)
+                f.postComplete()
+        }</span>
+}
+
+func (f *FutureTask[T]) completeError(err error) <span class="cov8" title="1">{
+        state := &amp;f.state
+        if atomic.CompareAndSwapUint32(state, _StateNew, _StateCompleting) </span><span class="cov8" title="1">{
+                f.err = err
+                atomic.StoreUint32(state, _StateError)
+                close(f.closeCh)
+                f.postComplete()
+        }</span>
+}
+
+func (f *FutureTask[T]) postComplete() <span class="cov8" title="1">{
+        if f.CompletedError() </span><span class="cov8" title="1">{
+                if f.catchFunc != nil </span><span class="cov8" title="1">{
+                        f.catchFunc(f.err)
+                }</span>
+        } else<span class="cov8" title="1"> {
+                if f.thenFunc != nil </span><span class="cov8" title="1">{
+                        f.thenFunc(f.val)
+                }</span>
+        }
+}
+
+func (f *FutureTask[T]) Cancel() bool <span class="cov8" title="1">{
+        if f.state != _StateNew </span><span class="cov0" title="0">{
+                return false
+        }</span>
+        <span class="cov8" title="1">ok := atomic.CompareAndSwapUint32(&amp;f.state, _StateNew, _StateCanceled)
+        if ok </span><span class="cov8" title="1">{
+                f.cancelCallable()
+                f.err = ErrFutureCanceled
+                close(f.closeCh)
+                f.postComplete()
+                return true
+        }</span>
+        <span class="cov0" title="0">return false</span>
+}
+
+func (f *FutureTask[T]) cancelCallable() <span class="cov8" title="1">{
+        if f.cancelFunc != nil </span><span class="cov8" title="1">{
+                f.cancelFunc()
+        }</span>
+}
+
+func (f *FutureTask[T]) Canceled() bool <span class="cov0" title="0">{
+        state := atomic.LoadUint32(&amp;f.state)
+        return state == _StateCanceled
+}</span>
+
+func (f *FutureTask[T]) Completed() bool <span class="cov8" title="1">{
+        state := atomic.LoadUint32(&amp;f.state)
+        return state &gt;= _StateNormal
+}</span>
+
+func (f *FutureTask[T]) CompletedError() bool <span class="cov8" title="1">{
+        state := atomic.LoadUint32(&amp;f.state)
+        return state != _StateNormal
+}</span>
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package executors
+
+import (
+        "context"
+        "errors"
+        "log/slog"
+        "time"
+
+        "github.com/panjf2000/ants/v2"
+)
+
+type _PoolExecutorOption func(opts *poolExecutorOptions)
+
+type poolExecutorOptions struct {
+        MaxConcurrent    int
+        MaxBlockingTasks int
+        ExecuteTimeout   time.Duration
+        ErrorHandler     ExceptionHandler
+        RejectionHandler RejectionHandler
+        Logger           *slog.Logger
+}
+
+var _DefaultPoolExecutorOptions = poolExecutorOptions{
+        MaxConcurrent:    10,
+        ExecuteTimeout:   0,
+        ErrorHandler:     NoopErrorHandler{},
+        RejectionHandler: NoopRejectionPolicy{},
+        Logger:           slog.Default(),
+}
+
+func WithMaxConcurrent(concurrent int) _PoolExecutorOption <span class="cov8" title="1">{
+        return func(opts *poolExecutorOptions) </span><span class="cov8" title="1">{
+                opts.MaxConcurrent = concurrent
+        }</span>
+}
+
+func WithMaxBlockingTasks(max int) _PoolExecutorOption <span class="cov0" title="0">{
+        return func(opts *poolExecutorOptions) </span><span class="cov0" title="0">{
+                opts.MaxBlockingTasks = max
+        }</span>
+}
+
+func WithExecuteTimeout(ts time.Duration) _PoolExecutorOption <span class="cov0" title="0">{
+        return func(opts *poolExecutorOptions) </span><span class="cov0" title="0">{
+                opts.ExecuteTimeout = ts
+        }</span>
+}
+
+func WithRejectionHandler(handler RejectionHandler) _PoolExecutorOption <span class="cov0" title="0">{
+        return func(opts *poolExecutorOptions) </span><span class="cov0" title="0">{
+                opts.RejectionHandler = handler
+        }</span>
+}
+
+func WithErrorHandler(handler ExceptionHandler) _PoolExecutorOption <span class="cov8" title="1">{
+        return func(opts *poolExecutorOptions) </span><span class="cov8" title="1">{
+                opts.ErrorHandler = handler
+        }</span>
+}
+
+func WithLogger(logger *slog.Logger) _PoolExecutorOption <span class="cov0" title="0">{
+        return func(opts *poolExecutorOptions) </span><span class="cov0" title="0">{
+                opts.Logger = logger
+        }</span>
+}
+
+type RejectionHandler interface {
+        RejectExecution(runnable Runnable, e Executor) error
+}
+
+type ExceptionHandler interface {
+        CatchException(runnable Runnable, e error)
+}
+
+type ErrorHandlerFunc func(runnable Runnable, e error)
+
+func (f ErrorHandlerFunc) CatchException(runnable Runnable, e error) <span class="cov8" title="1">{
+        f(runnable, e)
+}</span>
+
+func NewPoolExecutor(opts ..._PoolExecutorOption) Executor <span class="cov0" title="0">{
+        return NewPoolExecutorService[any](opts...)
+}</span>
+
+func NewPoolExecutorService[T any](opts ..._PoolExecutorOption) ExecutorService[T] <span class="cov8" title="1">{
+        return _NewPoolExecutorService[T](opts...)
+}</span>
+
+func _NewPoolExecutorService[T any](opts ..._PoolExecutorOption) *PoolExecutor[T] <span class="cov8" title="1">{
+        var opt = _DefaultPoolExecutorOptions
+        for _, o := range opts </span><span class="cov8" title="1">{
+                o(&amp;opt)
+        }</span>
+        <span class="cov8" title="1">pool, err := ants.NewPool(opt.MaxConcurrent,
+                ants.WithMaxBlockingTasks(opt.MaxBlockingTasks),
+                // do nothing, will handle by ExceptionHandler
+                ants.WithPanicHandler(func(cause interface{}) </span>{<span class="cov0" title="0">}</span>))
+        <span class="cov8" title="1">if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov8" title="1">return &amp;PoolExecutor[T]{
+                opts: opt,
+                pool: pool,
+        }</span>
+}
+
+type PoolExecutor[T any] struct {
+        opts poolExecutorOptions
+        pool *ants.Pool
+}
+
+func (p *PoolExecutor[T]) Execute(r Runnable) error <span class="cov8" title="1">{
+        err := p.pool.Submit(func() </span><span class="cov8" title="1">{
+                ctx, cancelFunc := p.newContext()
+                defer cancelFunc()
+                defer func() </span><span class="cov8" title="1">{
+                        if cause := recover(); cause != nil </span><span class="cov8" title="1">{
+                                p.opts.ErrorHandler.CatchException(r, ErrPanic{Cause: cause})
+                        }</span>
+                }()
+                <span class="cov8" title="1">r.Run(ctx)</span>
+        })
+
+        <span class="cov8" title="1">if err == nil </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov0" title="0">switch </span>{
+        case errors.Is(err, ants.ErrPoolClosed):<span class="cov0" title="0">
+                return ErrShutdown</span>
+        case errors.Is(err, ants.ErrPoolOverload):<span class="cov0" title="0">
+                return p.opts.RejectionHandler.RejectExecution(r, p)</span>
+        default:<span class="cov0" title="0">
+                return err</span>
+        }
+}
+
+func (p *PoolExecutor[T]) Submit(callable Callable[T]) (Future[T], error) <span class="cov8" title="1">{
+        f := NewFutureTask[T](callable)
+        err := p.Execute(f)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov8" title="1">return f, nil</span>
+}
+
+func (p *PoolExecutor[T]) Shutdown(ctx context.Context) error <span class="cov8" title="1">{
+        ch := make(chan struct{})
+        go func() </span><span class="cov8" title="1">{
+                p.pool.Release()
+                ch &lt;- struct{}{}
+        }</span>()
+
+        <span class="cov8" title="1">select </span>{
+        case &lt;-ctx.Done():<span class="cov0" title="0">
+                return ctx.Err()</span>
+        case &lt;-ch:<span class="cov8" title="1">
+                return nil</span>
+        }
+}
+
+func (p *PoolExecutor[T]) newContext() (context.Context, context.CancelFunc) <span class="cov8" title="1">{
+        if p.opts.ExecuteTimeout == 0 </span><span class="cov8" title="1">{
+                return context.WithCancel(context.Background())
+        }</span>
+        <span class="cov0" title="0">return context.WithTimeout(context.Background(), p.opts.ExecuteTimeout)</span>
+}
+
+type NoopErrorHandler struct {
+}
+
+func (d NoopErrorHandler) CatchException(runnable Runnable, e error) <span class="cov0" title="0">{
+        panic(e)</span>
+}
+
+type DiscardErrorHandler struct {
+}
+
+func (d DiscardErrorHandler) CatchException(runnable Runnable, e error) {<span class="cov0" title="0">
+}</span>
+
+type NoopRejectionPolicy struct {
+}
+
+func (d NoopRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
+        return ErrRejectedExecution
+}</span>
+
+type DiscardRejectionPolicy struct {
+}
+
+func (d DiscardRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
+        return nil
+}</span>
+
+type CallerRunsRejectionPolicy struct {
+}
+
+func (d CallerRunsRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
+        runnable.Run(context.Background())
+        return nil
+}</span>
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package routine
+
+import (
+        "log/slog"
+)
+
+// WithRecovery run fn with recovery
+// will log error and cleanup if error happened
+func WithRecovery(logger *slog.Logger, fn, cleanup func()) <span class="cov8" title="1">{
+        defer func() </span><span class="cov8" title="1">{
+                if cause := recover(); cause != nil </span><span class="cov8" title="1">{
+                        logError(logger, cause)
+                        cleanup()
+                }</span>
+        }()
+
+        <span class="cov8" title="1">fn()</span>
+}
+
+// GoWithRecovery go run fn with recovery
+// will log error and cleanup if error happened
+func GoWithRecovery(logger *slog.Logger, fn, cleanup func()) <span class="cov8" title="1">{
+        go WithRecovery(logger, fn, cleanup)
+}</span>
+
+func logError(logger *slog.Logger, cause any) <span class="cov8" title="1">{
+        logger.Error("panic happened, will restart loop", slog.Any("cause", cause))
+}</span>
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package executors
+
+import (
+        "context"
+        "errors"
+        "sync"
+        "time"
+
+        "github.com/aptible/supercronic/cronexpr"
+        gxtime "github.com/dubbogo/timer"
+
+        "github.com/zhenzou/executors/cron"
+        "github.com/zhenzou/executors/routine"
+)
+
+func NewPoolScheduleExecutor(opts ..._PoolExecutorOption) ScheduledExecutor <span class="cov8" title="1">{
+        executor := _NewPoolExecutorService[any](opts...)
+        scheduleExecutor := PoolScheduleExecutor{
+                PoolExecutor: executor,
+                dispatcher:   cron.NewDispatcher[Runnable](executor.opts.Logger),
+        }
+        scheduleExecutor.initTimerWheelOnce = sync.OnceFunc(scheduleExecutor.initTimerWheel)
+        return &amp;scheduleExecutor
+}</span>
+
+type PoolScheduleExecutor struct {
+        *PoolExecutor[any]
+        tw                 *gxtime.TimerWheel
+        initTimerWheelOnce func()
+        cronScheduleOnce   sync.Once
+        dispatcher         cron.Dispatcher[Runnable]
+}
+
+func (p *PoolScheduleExecutor) initTimerWheel() <span class="cov8" title="1">{
+        p.tw = gxtime.NewTimerWheel()
+}</span>
+
+func (p *PoolScheduleExecutor) Schedule(r Runnable, delay time.Duration) (CancelFunc, error) <span class="cov8" title="1">{
+        p.initTimerWheelOnce()
+
+        timer := p.tw.AfterFunc(delay, func() </span><span class="cov8" title="1">{
+                err := p.PoolExecutor.Execute(r)
+                if err != nil </span><span class="cov0" title="0">{
+                        if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                        <span class="cov0" title="0">p.opts.ErrorHandler.CatchException(r, err)</span>
+                }
+        })
+        <span class="cov8" title="1">return timer.Stop, nil</span>
+}
+
+func (p *PoolScheduleExecutor) ScheduleAtFixRate(r Runnable, period time.Duration) (CancelFunc, error) <span class="cov8" title="1">{
+        p.initTimerWheelOnce()
+
+        ticker := p.tw.TickFunc(period, func() </span><span class="cov8" title="1">{
+                err := p.PoolExecutor.Execute(r)
+                if err != nil </span><span class="cov0" title="0">{
+                        if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                        <span class="cov0" title="0">p.opts.ErrorHandler.CatchException(r, err)</span>
+                }
+        })
+        <span class="cov8" title="1">return ticker.Stop, nil</span>
+}
+
+func (p *PoolScheduleExecutor) ScheduleAtCronRate(r Runnable, rule CRONRule) (CancelFunc, error) <span class="cov8" title="1">{
+        expr, err := cronexpr.ParseStrict(rule.Expr)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, ErrInvalidCronExpr
+        }</span>
+        <span class="cov8" title="1">location, err := time.LoadLocation(rule.Timezone)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, ErrInvalidCronTimezone
+        }</span>
+
+        <span class="cov8" title="1">removeFunc := p.dispatcher.AddTask(r, expr, location)
+
+        p.cronScheduleOnce.Do(p.dispatchCRON)
+
+        return removeFunc, nil</span>
+}
+
+func (p *PoolScheduleExecutor) dispatchCRON() <span class="cov8" title="1">{
+        routine.GoWithRecovery(p.opts.Logger, func() </span><span class="cov8" title="1">{
+                ch := p.dispatcher.GetReadyTask()
+                for r := range ch </span><span class="cov8" title="1">{
+                        err := p.Execute(r)
+                        if err != nil </span><span class="cov0" title="0">{
+                                if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
+                                        return
+                                }</span>
+                                <span class="cov0" title="0">p.opts.ErrorHandler.CatchException(r, err)</span>
+                        }
+                }
+        }, p.dispatchCRON)
+}
+
+func (p *PoolScheduleExecutor) Shutdown(ctx context.Context) error <span class="cov8" title="1">{
+        defer func() </span><span class="cov8" title="1">{
+                if p.tw != nil </span><span class="cov8" title="1">{
+                        // wakeup tw
+                        p.tw.Tick(1 * time.Millisecond)
+                        p.tw.Close()
+                }</span>
+        }()
+
+        <span class="cov8" title="1">defer func() </span><span class="cov8" title="1">{
+                p.dispatcher.Shutdown()
+        }</span>()
+
+        <span class="cov8" title="1">return p.PoolExecutor.Shutdown(ctx)</span>
+}
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">package sleeper
+
+import (
+        "time"
+)
+
+// Sleeper not concurrency safe
+type Sleeper interface {
+        // Wakeup wakeup the sleeper
+        Wakeup()
+
+        // Sleep sleep duration time unless wakeup
+        // NOTE: can not sleep multiple times
+        Sleep(duration time.Duration)
+}
+
+func NewSleeper() Sleeper <span class="cov8" title="1">{
+        return &amp;sleeper{
+                ch: make(chan struct{}, 1),
+        }
+}</span>
+
+type sleeper struct {
+        ch chan struct{}
+}
+
+func (s *sleeper) Wakeup() <span class="cov8" title="1">{
+        // do nothing if no waiting goroutine
+        select </span>{
+        case s.ch &lt;- struct{}{}:<span class="cov8" title="1"></span>
+        default:<span class="cov8" title="1"></span>
+        }
+}
+
+func (s *sleeper) Sleep(duration time.Duration) <span class="cov8" title="1">{
+        select </span>{
+        case &lt;-time.After(duration):<span class="cov8" title="1"></span>
+                // timed out
+        case &lt;-s.ch:<span class="cov8" title="1"></span>
+                // Wait returned
+        }
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
