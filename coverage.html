@@ -61,15 +61,19 @@
 				
 				<option value="file2">github.com/zhenzou/executors/executors.go (100.0%)</option>
 				
-				<option value="file3">github.com/zhenzou/executors/future_task.go (75.7%)</option>
+				<option value="file3">github.com/zhenzou/executors/extentions.go (0.0%)</option>
 				
-				<option value="file4">github.com/zhenzou/executors/pool_executor.go (60.0%)</option>
+				<option value="file4">github.com/zhenzou/executors/future_task.go (75.7%)</option>
 				
-				<option value="file5">github.com/zhenzou/executors/routine/go.go (100.0%)</option>
+				<option value="file5">github.com/zhenzou/executors/options.go (38.5%)</option>
 				
-				<option value="file6">github.com/zhenzou/executors/schedule_executor.go (75.6%)</option>
+				<option value="file6">github.com/zhenzou/executors/pool_executor.go (75.7%)</option>
 				
-				<option value="file7">github.com/zhenzou/executors/sleeper/sleepter.go (100.0%)</option>
+				<option value="file7">github.com/zhenzou/executors/routine/go.go (100.0%)</option>
+				
+				<option value="file8">github.com/zhenzou/executors/schedule_executor.go (75.6%)</option>
+				
+				<option value="file9">github.com/zhenzou/executors/sleeper/sleepter.go (100.0%)</option>
 				
 				</select>
 			</div>
@@ -392,6 +396,56 @@ type ScheduledExecutor interface {
 
 import (
         "context"
+        "log/slog"
+)
+
+type NoopErrorHandler struct {
+}
+
+func (d NoopErrorHandler) CatchError(runnable Runnable, e error) <span class="cov0" title="0">{
+        panic(e)</span>
+}
+
+type LogErrorHandler struct {
+}
+
+func (d LogErrorHandler) CatchError(runnable Runnable, e error) <span class="cov0" title="0">{
+        slog.Error("catch error", slog.Any("cause", e))
+}</span>
+
+type DiscardErrorHandler struct {
+}
+
+func (d DiscardErrorHandler) CatchError(runnable Runnable, e error) {<span class="cov0" title="0">
+}</span>
+
+type NoopRejectionPolicy struct {
+}
+
+func (d NoopRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
+        return ErrRejectedExecution
+}</span>
+
+type DiscardRejectionPolicy struct {
+}
+
+func (d DiscardRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
+        return nil
+}</span>
+
+type CallerRunsRejectionPolicy struct {
+}
+
+func (d CallerRunsRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
+        runnable.Run(context.Background())
+        return nil
+}</span>
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package executors
+
+import (
+        "context"
         "fmt"
         "sync/atomic"
 )
@@ -569,16 +623,26 @@ func (f *FutureTask[T]) CompletedError() bool <span class="cov8" title="1">{
 }</span>
 </pre>
 		
-		<pre class="file" id="file4" style="display: none">package executors
+		<pre class="file" id="file5" style="display: none">package executors
 
 import (
-        "context"
-        "errors"
         "log/slog"
         "time"
-
-        "github.com/panjf2000/ants/v2"
 )
+
+type RejectionHandler interface {
+        RejectExecution(runnable Runnable, e Executor) error
+}
+
+type ErrorHandler interface {
+        CatchError(runnable Runnable, e error)
+}
+
+type ErrorHandlerFunc func(runnable Runnable, e error)
+
+func (f ErrorHandlerFunc) CatchError(runnable Runnable, e error) <span class="cov8" title="1">{
+        f(runnable, e)
+}</span>
 
 type _PoolExecutorOption func(opts *poolExecutorOptions)
 
@@ -586,7 +650,7 @@ type poolExecutorOptions struct {
         MaxConcurrent    int
         MaxBlockingTasks int
         ExecuteTimeout   time.Duration
-        ErrorHandler     ExceptionHandler
+        ErrorHandler     ErrorHandler
         RejectionHandler RejectionHandler
         Logger           *slog.Logger
 }
@@ -594,7 +658,7 @@ type poolExecutorOptions struct {
 var _DefaultPoolExecutorOptions = poolExecutorOptions{
         MaxConcurrent:    10,
         ExecuteTimeout:   0,
-        ErrorHandler:     NoopErrorHandler{},
+        ErrorHandler:     LogErrorHandler{},
         RejectionHandler: NoopRejectionPolicy{},
         Logger:           slog.Default(),
 }
@@ -623,7 +687,7 @@ func WithRejectionHandler(handler RejectionHandler) _PoolExecutorOption <span cl
         }</span>
 }
 
-func WithErrorHandler(handler ExceptionHandler) _PoolExecutorOption <span class="cov8" title="1">{
+func WithErrorHandler(handler ErrorHandler) _PoolExecutorOption <span class="cov8" title="1">{
         return func(opts *poolExecutorOptions) </span><span class="cov8" title="1">{
                 opts.ErrorHandler = handler
         }</span>
@@ -634,20 +698,16 @@ func WithLogger(logger *slog.Logger) _PoolExecutorOption <span class="cov0" titl
                 opts.Logger = logger
         }</span>
 }
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package executors
 
-type RejectionHandler interface {
-        RejectExecution(runnable Runnable, e Executor) error
-}
+import (
+        "context"
+        "errors"
 
-type ExceptionHandler interface {
-        CatchException(runnable Runnable, e error)
-}
-
-type ErrorHandlerFunc func(runnable Runnable, e error)
-
-func (f ErrorHandlerFunc) CatchException(runnable Runnable, e error) <span class="cov8" title="1">{
-        f(runnable, e)
-}</span>
+        "github.com/panjf2000/ants/v2"
+)
 
 func NewPoolExecutor(opts ..._PoolExecutorOption) Executor <span class="cov0" title="0">{
         return NewPoolExecutorService[any](opts...)
@@ -664,7 +724,7 @@ func _NewPoolExecutorService[T any](opts ..._PoolExecutorOption) *PoolExecutor[T
         }</span>
         <span class="cov8" title="1">pool, err := ants.NewPool(opt.MaxConcurrent,
                 ants.WithMaxBlockingTasks(opt.MaxBlockingTasks),
-                // do nothing, will handle by ExceptionHandler
+                // do nothing, will handle by ErrorHandler
                 ants.WithPanicHandler(func(cause interface{}) </span>{<span class="cov0" title="0">}</span>))
         <span class="cov8" title="1">if err != nil </span><span class="cov0" title="0">{
                 panic(err)</span>
@@ -686,7 +746,7 @@ func (p *PoolExecutor[T]) Execute(r Runnable) error <span class="cov8" title="1"
                 defer cancelFunc()
                 defer func() </span><span class="cov8" title="1">{
                         if cause := recover(); cause != nil </span><span class="cov8" title="1">{
-                                p.opts.ErrorHandler.CatchException(r, ErrPanic{Cause: cause})
+                                p.opts.ErrorHandler.CatchError(r, ErrPanic{Cause: cause})
                         }</span>
                 }()
                 <span class="cov8" title="1">r.Run(ctx)</span>
@@ -736,44 +796,9 @@ func (p *PoolExecutor[T]) newContext() (context.Context, context.CancelFunc) <sp
         }</span>
         <span class="cov0" title="0">return context.WithTimeout(context.Background(), p.opts.ExecuteTimeout)</span>
 }
-
-type NoopErrorHandler struct {
-}
-
-func (d NoopErrorHandler) CatchException(runnable Runnable, e error) <span class="cov0" title="0">{
-        panic(e)</span>
-}
-
-type DiscardErrorHandler struct {
-}
-
-func (d DiscardErrorHandler) CatchException(runnable Runnable, e error) {<span class="cov0" title="0">
-}</span>
-
-type NoopRejectionPolicy struct {
-}
-
-func (d NoopRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
-        return ErrRejectedExecution
-}</span>
-
-type DiscardRejectionPolicy struct {
-}
-
-func (d DiscardRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
-        return nil
-}</span>
-
-type CallerRunsRejectionPolicy struct {
-}
-
-func (d CallerRunsRejectionPolicy) RejectExecution(runnable Runnable, e Executor) error <span class="cov0" title="0">{
-        runnable.Run(context.Background())
-        return nil
-}</span>
 </pre>
 		
-		<pre class="file" id="file5" style="display: none">package routine
+		<pre class="file" id="file7" style="display: none">package routine
 
 import (
         "log/slog"
@@ -803,7 +828,7 @@ func logError(logger *slog.Logger, cause any) <span class="cov8" title="1">{
 }</span>
 </pre>
 		
-		<pre class="file" id="file6" style="display: none">package executors
+		<pre class="file" id="file8" style="display: none">package executors
 
 import (
         "context"
@@ -849,7 +874,7 @@ func (p *PoolScheduleExecutor) Schedule(r Runnable, delay time.Duration) (Cancel
                         if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
                                 return
                         }</span>
-                        <span class="cov0" title="0">p.opts.ErrorHandler.CatchException(r, err)</span>
+                        <span class="cov0" title="0">p.opts.ErrorHandler.CatchError(r, err)</span>
                 }
         })
         <span class="cov8" title="1">return timer.Stop, nil</span>
@@ -864,7 +889,7 @@ func (p *PoolScheduleExecutor) ScheduleAtFixRate(r Runnable, period time.Duratio
                         if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
                                 return
                         }</span>
-                        <span class="cov0" title="0">p.opts.ErrorHandler.CatchException(r, err)</span>
+                        <span class="cov0" title="0">p.opts.ErrorHandler.CatchError(r, err)</span>
                 }
         })
         <span class="cov8" title="1">return ticker.Stop, nil</span>
@@ -896,7 +921,7 @@ func (p *PoolScheduleExecutor) dispatchCRON() <span class="cov8" title="1">{
                                 if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
                                         return
                                 }</span>
-                                <span class="cov0" title="0">p.opts.ErrorHandler.CatchException(r, err)</span>
+                                <span class="cov0" title="0">p.opts.ErrorHandler.CatchError(r, err)</span>
                         }
                 }
         }, p.dispatchCRON)
@@ -919,7 +944,7 @@ func (p *PoolScheduleExecutor) Shutdown(ctx context.Context) error <span class="
 }
 </pre>
 		
-		<pre class="file" id="file7" style="display: none">package sleeper
+		<pre class="file" id="file9" style="display: none">package sleeper
 
 import (
         "time"
