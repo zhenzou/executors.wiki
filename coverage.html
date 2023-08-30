@@ -57,7 +57,7 @@
 				
 				<option value="file0">github.com/zhenzou/executors/cron/cron.go (100.0%)</option>
 				
-				<option value="file1">github.com/zhenzou/executors/cron/dispatcher.go (97.9%)</option>
+				<option value="file1">github.com/zhenzou/executors/cron/dispatcher.go (98.0%)</option>
 				
 				<option value="file2">github.com/zhenzou/executors/executors.go (100.0%)</option>
 				
@@ -67,11 +67,11 @@
 				
 				<option value="file5">github.com/zhenzou/executors/options.go (38.5%)</option>
 				
-				<option value="file6">github.com/zhenzou/executors/pool_executor.go (75.7%)</option>
+				<option value="file6">github.com/zhenzou/executors/pool_executor.go (75.0%)</option>
 				
 				<option value="file7">github.com/zhenzou/executors/routine/go.go (100.0%)</option>
 				
-				<option value="file8">github.com/zhenzou/executors/schedule_executor.go (75.6%)</option>
+				<option value="file8">github.com/zhenzou/executors/schedule_executor.go (76.9%)</option>
 				
 				<option value="file9">github.com/zhenzou/executors/sleeper/sleepter.go (100.0%)</option>
 				
@@ -216,6 +216,8 @@ func (d *dispatcher[T]) AddTask(r T, expr *cronexpr.Expression, location *time.L
 
         d.sleeper.Wakeup()
 
+        d.logger.Debug("wakeup dispatcher")
+
         return d.getRemoveFunc(t)
 }</span>
 
@@ -255,6 +257,8 @@ func (d *dispatcher[T]) GetReadyTask() &lt;-chan T <span class="cov8" title="1">
 
 func (d *dispatcher[T]) loopTakeReadyTask() <span class="cov8" title="1">{
         routine.GoWithRecovery(d.logger, func() </span><span class="cov8" title="1">{
+                d.logger.Debug("start to get ready task")
+
                 for </span><span class="cov8" title="1">{
                         select </span>{
                         case &lt;-d.close:<span class="cov8" title="1">
@@ -265,6 +269,8 @@ func (d *dispatcher[T]) loopTakeReadyTask() <span class="cov8" title="1">{
                         default:<span class="cov8" title="1">
                                 duration, take := d.takeReadyTask()
                                 if !take </span><span class="cov8" title="1">{
+                                        d.logger.Debug("start to sleep", slog.String("duration", duration.String()))
+
                                         d.sleeper.Sleep(duration)
                                 }</span>
                         }
@@ -273,7 +279,7 @@ func (d *dispatcher[T]) loopTakeReadyTask() <span class="cov8" title="1">{
 }
 
 const (
-        maxYieldDuration = 10 * time.Minute
+        maxYieldDuration = 1 * time.Minute
 )
 
 func getYieldDuration[T any](t *task[T]) time.Duration <span class="cov8" title="1">{
@@ -746,6 +752,7 @@ func (p *PoolExecutor[T]) Execute(r Runnable) error <span class="cov8" title="1"
                 defer cancelFunc()
                 defer func() </span><span class="cov8" title="1">{
                         if cause := recover(); cause != nil </span><span class="cov8" title="1">{
+                                p.opts.Logger.Debug("failed to execute task")
                                 p.opts.ErrorHandler.CatchError(r, ErrPanic{Cause: cause})
                         }</span>
                 }()
@@ -753,10 +760,13 @@ func (p *PoolExecutor[T]) Execute(r Runnable) error <span class="cov8" title="1"
         })
 
         <span class="cov8" title="1">if err == nil </span><span class="cov8" title="1">{
+                p.opts.Logger.Debug("submitted a new task")
                 return nil
         }</span>
 
-        <span class="cov0" title="0">switch </span>{
+        <span class="cov0" title="0">p.opts.Logger.Debug("failed to submit task")
+
+        switch </span>{
         case errors.Is(err, ants.ErrPoolClosed):<span class="cov0" title="0">
                 return ErrShutdown</span>
         case errors.Is(err, ants.ErrPoolOverload):<span class="cov0" title="0">
@@ -833,6 +843,7 @@ func logError(logger *slog.Logger, cause any) <span class="cov8" title="1">{
 import (
         "context"
         "errors"
+        "log/slog"
         "sync"
         "time"
 
@@ -866,6 +877,8 @@ func (p *PoolScheduleExecutor) initTimerWheel() <span class="cov8" title="1">{
 }</span>
 
 func (p *PoolScheduleExecutor) Schedule(r Runnable, delay time.Duration) (CancelFunc, error) <span class="cov8" title="1">{
+        p.opts.Logger.Debug("start to schedule new task", slog.Duration("delay", delay))
+
         p.initTimerWheelOnce()
 
         timer := p.tw.AfterFunc(delay, func() </span><span class="cov8" title="1">{
@@ -881,9 +894,13 @@ func (p *PoolScheduleExecutor) Schedule(r Runnable, delay time.Duration) (Cancel
 }
 
 func (p *PoolScheduleExecutor) ScheduleAtFixRate(r Runnable, period time.Duration) (CancelFunc, error) <span class="cov8" title="1">{
+        p.opts.Logger.Debug("start to schedule new task at fix rate", slog.Duration("period", period))
+
         p.initTimerWheelOnce()
 
         ticker := p.tw.TickFunc(period, func() </span><span class="cov8" title="1">{
+                p.opts.Logger.Debug("start to execute task at fix rate", slog.Duration("period", period))
+
                 err := p.PoolExecutor.Execute(r)
                 if err != nil </span><span class="cov0" title="0">{
                         if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
@@ -905,7 +922,9 @@ func (p *PoolScheduleExecutor) ScheduleAtCronRate(r Runnable, rule CRONRule) (Ca
                 return nil, ErrInvalidCronTimezone
         }</span>
 
-        <span class="cov8" title="1">removeFunc := p.dispatcher.AddTask(r, expr, location)
+        <span class="cov8" title="1">p.opts.Logger.Debug("start to schedule new task at cron rate", slog.Any("rule", rule))
+
+        removeFunc := p.dispatcher.AddTask(r, expr, location)
 
         p.cronScheduleOnce.Do(p.dispatchCRON)
 
@@ -914,14 +933,19 @@ func (p *PoolScheduleExecutor) ScheduleAtCronRate(r Runnable, rule CRONRule) (Ca
 
 func (p *PoolScheduleExecutor) dispatchCRON() <span class="cov8" title="1">{
         routine.GoWithRecovery(p.opts.Logger, func() </span><span class="cov8" title="1">{
+                p.opts.Logger.Debug("start to dispatch cron tasks")
                 ch := p.dispatcher.GetReadyTask()
                 for r := range ch </span><span class="cov8" title="1">{
+                        p.opts.Logger.Debug("start to execute cron task")
+
                         err := p.Execute(r)
                         if err != nil </span><span class="cov0" title="0">{
                                 if errors.Is(err, ErrShutdown) </span><span class="cov0" title="0">{
                                         return
                                 }</span>
-                                <span class="cov0" title="0">p.opts.ErrorHandler.CatchError(r, err)</span>
+                                <span class="cov0" title="0">p.opts.Logger.Debug("fail to execute cron task")
+
+                                p.opts.ErrorHandler.CatchError(r, err)</span>
                         }
                 }
         }, p.dispatchCRON)
