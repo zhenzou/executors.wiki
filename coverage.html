@@ -143,14 +143,14 @@ func (t *task[T]) ready() bool <span class="cov8" title="1">{
 
 func (t *task[T]) scheduleNextRun() <span class="cov8" title="1">{
         t.LastRunTime = t.NextRunTime
-        t.NextRunTime = t.Expr.Next(t.LastRunTime.In(t.Location)).Truncate(time.Second)
+        t.NextRunTime = t.Expr.Next(t.LastRunTime.In(t.Location)).Truncate(time.Microsecond)
 }</span>
 
 func (t *task[T]) untilNextRun() time.Duration <span class="cov8" title="1">{
         if t.ready() </span><span class="cov8" title="1">{
                 return 0
         }</span>
-        <span class="cov8" title="1">return t.NextRunTime.Sub(t.now()).Truncate(time.Second)</span>
+        <span class="cov8" title="1">return t.NextRunTime.Sub(t.now()).Truncate(time.Microsecond)</span>
 }
 
 type Dispatcher[T any] interface {
