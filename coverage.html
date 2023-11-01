@@ -57,7 +57,7 @@
 				
 				<option value="file0">github.com/zhenzou/executors/cron/cron.go (100.0%)</option>
 				
-				<option value="file1">github.com/zhenzou/executors/cron/dispatcher.go (98.0%)</option>
+				<option value="file1">github.com/zhenzou/executors/cron/dispatcher.go (98.1%)</option>
 				
 				<option value="file2">github.com/zhenzou/executors/executors.go (100.0%)</option>
 				
@@ -143,14 +143,14 @@ func (t *task[T]) ready() bool <span class="cov8" title="1">{
 
 func (t *task[T]) scheduleNextRun() <span class="cov8" title="1">{
         t.LastRunTime = t.NextRunTime
-        t.NextRunTime = t.Expr.Next(t.LastRunTime.In(t.Location)).Truncate(time.Microsecond)
+        t.NextRunTime = t.Expr.Next(t.LastRunTime.In(t.Location))
 }</span>
 
 func (t *task[T]) untilNextRun() time.Duration <span class="cov8" title="1">{
         if t.ready() </span><span class="cov8" title="1">{
                 return 0
         }</span>
-        <span class="cov8" title="1">return t.NextRunTime.Sub(t.now()).Truncate(time.Microsecond)</span>
+        <span class="cov8" title="1">return t.NextRunTime.Sub(t.now())</span>
 }
 
 type Dispatcher[T any] interface {
@@ -294,6 +294,12 @@ func (d *dispatcher[T]) takeReadyTask() (time.Duration, bool) <span class="cov8"
 
         t, ok := d.heap.Peek()
 
+        d.logger.Debug("peek task: ",
+                slog.Int("id", int(t.ID)),
+                slog.String("next_run_time", t.NextRunTime.String()),
+                slog.Bool("ready", t.ready()),
+        )
+
         if !ok </span><span class="cov0" title="0">{
                 return maxYieldDuration, false
         }</span>
@@ -305,11 +311,8 @@ func (d *dispatcher[T]) takeReadyTask() (time.Duration, bool) <span class="cov8"
         t.scheduleNextRun()
         d.heap.Push(t)
 
-        select </span>{
-        case d.readyChan &lt;- t.Task:<span class="cov8" title="1"></span>
-        default:<span class="cov8" title="1"></span>
-        }
-        <span class="cov8" title="1">return 0, true</span>
+        d.readyChan &lt;- t.Task
+        return 0, true</span>
 }
 </pre>
 		
