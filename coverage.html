@@ -59,21 +59,25 @@
 				
 				<option value="file1">github.com/zhenzou/executors/cron/dispatcher.go (98.1%)</option>
 				
-				<option value="file2">github.com/zhenzou/executors/executors.go (100.0%)</option>
+				<option value="file2">github.com/zhenzou/executors/example/executor/main.go (0.0%)</option>
 				
-				<option value="file3">github.com/zhenzou/executors/extentions.go (0.0%)</option>
+				<option value="file3">github.com/zhenzou/executors/example/scheduler/main.go (0.0%)</option>
 				
-				<option value="file4">github.com/zhenzou/executors/future_task.go (75.7%)</option>
+				<option value="file4">github.com/zhenzou/executors/executors.go (100.0%)</option>
 				
-				<option value="file5">github.com/zhenzou/executors/options.go (38.5%)</option>
+				<option value="file5">github.com/zhenzou/executors/extentions.go (0.0%)</option>
 				
-				<option value="file6">github.com/zhenzou/executors/pool_executor.go (75.0%)</option>
+				<option value="file6">github.com/zhenzou/executors/future_task.go (75.7%)</option>
 				
-				<option value="file7">github.com/zhenzou/executors/routine/go.go (100.0%)</option>
+				<option value="file7">github.com/zhenzou/executors/options.go (38.5%)</option>
 				
-				<option value="file8">github.com/zhenzou/executors/schedule_executor.go (76.9%)</option>
+				<option value="file8">github.com/zhenzou/executors/pool_executor.go (71.4%)</option>
 				
-				<option value="file9">github.com/zhenzou/executors/sleeper/sleepter.go (100.0%)</option>
+				<option value="file9">github.com/zhenzou/executors/routine/go.go (100.0%)</option>
+				
+				<option value="file10">github.com/zhenzou/executors/schedule_executor.go (72.7%)</option>
+				
+				<option value="file11">github.com/zhenzou/executors/sleeper/sleepter.go (100.0%)</option>
 				
 				</select>
 			</div>
@@ -316,7 +320,134 @@ func (d *dispatcher[T]) takeReadyTask() (time.Duration, bool) <span class="cov8"
 }
 </pre>
 		
-		<pre class="file" id="file2" style="display: none">package executors
+		<pre class="file" id="file2" style="display: none">package main
+
+import (
+        "context"
+        "time"
+
+        "github.com/zhenzou/executors"
+)
+
+type Person struct {
+        Name string
+}
+
+func main() <span class="cov0" title="0">{
+
+        executor := executors.NewPoolExecutorService[Person](executors.WithMaxConcurrent(10))
+
+        callable := executors.CallableFunc[Person](func(ctx context.Context) (Person, error) </span><span class="cov0" title="0">{
+                time.Sleep(1 * time.Second)
+
+                select </span>{
+                case &lt;-ctx.Done():<span class="cov0" title="0">
+                        return Person{}, ctx.Err()</span>
+                default:<span class="cov0" title="0">
+                        return Person{
+                                Name: "future",
+                        }, nil</span>
+                }
+        })
+
+        <span class="cov0" title="0">f1, err := executor.Submit(callable)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        // get, block until async task completed
+        <span class="cov0" title="0">got, err := f1.Get(context.Background())
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">println("got name:", got.Name)
+
+        f2, _ := executor.Submit(callable)
+        // then, add callback when call succeed
+        f2.Then(func(val Person) </span><span class="cov0" title="0">{
+                println("then name:", val.Name)
+        }</span>)
+
+        <span class="cov0" title="0">f3, _ := executor.Submit(callable)
+        // catch, add callback when call failed
+        f3.Catch(func(err error) </span><span class="cov0" title="0">{
+                println("error:", err.Error())
+        }</span>)
+
+        <span class="cov0" title="0">time.AfterFunc(100*time.Millisecond, func() </span><span class="cov0" title="0">{
+                f3.Cancel()
+        }</span>)
+        <span class="cov0" title="0">time.Sleep(3 * time.Second)</span>
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package main
+
+import (
+        "context"
+        "log/slog"
+        "os"
+        "time"
+
+        "github.com/zhenzou/executors"
+)
+
+func main() <span class="cov0" title="0">{
+
+        logger := slog.New(slog.NewJSONHandler(os.Stdout, &amp;slog.HandlerOptions{
+                Level: slog.LevelDebug,
+        }))
+
+        executor := executors.NewPoolScheduleExecutor(
+                executors.WithMaxConcurrent(10),
+                executors.WithLogger(logger))
+
+        callable1 := executors.RunnableFunc(func(ctx context.Context) </span><span class="cov0" title="0">{
+                println("1:", time.Now().Format(time.RFC3339))
+        }</span>)
+
+        <span class="cov0" title="0">callable2 := executors.RunnableFunc(func(ctx context.Context) </span><span class="cov0" title="0">{
+                println("2:", time.Now().Format(time.RFC3339))
+        }</span>)
+
+        <span class="cov0" title="0">callable3 := executors.RunnableFunc(func(ctx context.Context) </span><span class="cov0" title="0">{
+                println("3:", time.Now().Format(time.RFC3339))
+        }</span>)
+
+        <span class="cov0" title="0">_, err := executor.ScheduleAtCronRate(callable1, executors.CRONRule{
+                // Expr: "0/1 * * * *",
+                // Expr: "*/1 * * * *",
+                Expr:     "*/5 * * * * * *",
+                Timezone: "Local",
+        })
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+
+        <span class="cov0" title="0">_, err = executor.ScheduleAtCronRate(callable2, executors.CRONRule{
+                // Expr: "0 4 * * *",
+                // Expr: "*/1 * * * *",
+                Expr:     "*/5 * * * * * *",
+                Timezone: "Local",
+        })
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+
+        <span class="cov0" title="0">_, err = executor.ScheduleAtCronRate(callable3, executors.CRONRule{
+                // Expr: "0 4 * * *",
+                // Expr: "*/1 * * * *",
+                Expr:     "*/5 * * * * * *",
+                Timezone: "Local",
+        })
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+
+        <span class="cov0" title="0">time.Sleep(24 * time.Hour)</span>
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package executors
 
 import (
         "context"
@@ -363,10 +494,15 @@ func (c CallableFunc[T]) Call(ctx context.Context) (T, error) <span class="cov8"
 }</span>
 
 type Executor interface {
-        // Execute execute a task in background
-        // Will return ErrShutdown if shutdown already
-        // Will return ErrRejectedExecution if task out of cap
+        // Execute execute a task in background.
+        // Will return ErrShutdown if shutdown already.
+        // Will return ErrRejectedExecution if task out of cap.
         Execute(Runnable) error
+
+        // ExecuteFunc execute a func in background.
+        // Will return ErrShutdown if shutdown already.
+        // Will return ErrRejectedExecution if task out of cap.
+        ExecuteFunc(fn func(ctx context.Context)) error
 
         // Shutdown shutdown the executor
         // Will wait the queued task to be finish
@@ -376,8 +512,11 @@ type Executor interface {
 type ExecutorService[T any] interface {
         Executor
 
-        // Submit execute a task with result async, and can get the task result via get
+        // Submit execute a task with result async, and can get the task result via get.
         Submit(callable Callable[T]) (Future[T], error)
+
+        // SubmitFunc execute a func with result async, and can get the task result via get.
+        SubmitFunc(fn func(ctx context.Context) (T, error)) (Future[T], error)
 }
 
 type CRONRule struct {
@@ -390,18 +529,28 @@ type CRONRule struct {
 
 type ScheduledExecutor interface {
         Executor
-        // Schedule run a one time task after delay duration
+
+        // Schedule run a one time task after delay duration.
         Schedule(r Runnable, delay time.Duration) (CancelFunc, error)
 
-        // ScheduleAtFixRate schedule a periodic task in fixed rate
+        // ScheduleFunc run a one time func after delay duration.
+        ScheduleFunc(fn func(ctx context.Context), delay time.Duration) (CancelFunc, error)
+
+        // ScheduleAtFixRate schedule a periodic task in fixed rate from now.
         ScheduleAtFixRate(r Runnable, period time.Duration) (CancelFunc, error)
+
+        // ScheduleFuncAtFixRate schedule a periodic func in fixed rate from now.
+        ScheduleFuncAtFixRate(fn func(ctx context.Context), delay time.Duration) (CancelFunc, error)
 
         // ScheduleAtCronRate schedule at periodic cron task
         ScheduleAtCronRate(r Runnable, rule CRONRule) (CancelFunc, error)
+
+        // ScheduleFuncAtCronRate schedule at periodic cron func.
+        ScheduleFuncAtCronRate(fn func(ctx context.Context), rule CRONRule) (CancelFunc, error)
 }
 </pre>
 		
-		<pre class="file" id="file3" style="display: none">package executors
+		<pre class="file" id="file5" style="display: none">package executors
 
 import (
         "context"
@@ -451,7 +600,7 @@ func (d CallerRunsRejectionPolicy) RejectExecution(runnable Runnable, e Executor
 }</span>
 </pre>
 		
-		<pre class="file" id="file4" style="display: none">package executors
+		<pre class="file" id="file6" style="display: none">package executors
 
 import (
         "context"
@@ -632,7 +781,7 @@ func (f *FutureTask[T]) CompletedError() bool <span class="cov8" title="1">{
 }</span>
 </pre>
 		
-		<pre class="file" id="file5" style="display: none">package executors
+		<pre class="file" id="file7" style="display: none">package executors
 
 import (
         "log/slog"
@@ -709,7 +858,7 @@ func WithLogger(logger *slog.Logger) _PoolExecutorOption <span class="cov0" titl
 }
 </pre>
 		
-		<pre class="file" id="file6" style="display: none">package executors
+		<pre class="file" id="file8" style="display: none">package executors
 
 import (
         "context"
@@ -723,10 +872,10 @@ func NewPoolExecutor(opts ..._PoolExecutorOption) Executor <span class="cov0" ti
 }</span>
 
 func NewPoolExecutorService[T any](opts ..._PoolExecutorOption) ExecutorService[T] <span class="cov8" title="1">{
-        return _NewPoolExecutorService[T](opts...)
+        return internalNewPoolExecutorService[T](opts...)
 }</span>
 
-func _NewPoolExecutorService[T any](opts ..._PoolExecutorOption) *PoolExecutor[T] <span class="cov8" title="1">{
+func internalNewPoolExecutorService[T any](opts ..._PoolExecutorOption) *PoolExecutor[T] <span class="cov8" title="1">{
         var opt = _DefaultPoolExecutorOptions
         for _, o := range opts </span><span class="cov8" title="1">{
                 o(&amp;opt)
@@ -779,6 +928,10 @@ func (p *PoolExecutor[T]) Execute(r Runnable) error <span class="cov8" title="1"
         }
 }
 
+func (p *PoolExecutor[T]) ExecuteFunc(fn func(ctx context.Context)) error <span class="cov0" title="0">{
+        return p.Execute(RunnableFunc(fn))
+}</span>
+
 func (p *PoolExecutor[T]) Submit(callable Callable[T]) (Future[T], error) <span class="cov8" title="1">{
         f := NewFutureTask[T](callable)
         err := p.Execute(f)
@@ -787,6 +940,10 @@ func (p *PoolExecutor[T]) Submit(callable Callable[T]) (Future[T], error) <span 
         }</span>
         <span class="cov8" title="1">return f, nil</span>
 }
+
+func (p *PoolExecutor[T]) SubmitFunc(fn func(ctx context.Context) (T, error)) (Future[T], error) <span class="cov0" title="0">{
+        return p.Submit(CallableFunc[T](fn))
+}</span>
 
 func (p *PoolExecutor[T]) Shutdown(ctx context.Context) error <span class="cov8" title="1">{
         ch := make(chan struct{})
@@ -811,7 +968,7 @@ func (p *PoolExecutor[T]) newContext() (context.Context, context.CancelFunc) <sp
 }
 </pre>
 		
-		<pre class="file" id="file7" style="display: none">package routine
+		<pre class="file" id="file9" style="display: none">package routine
 
 import (
         "log/slog"
@@ -841,7 +998,7 @@ func logError(logger *slog.Logger, cause any) <span class="cov8" title="1">{
 }</span>
 </pre>
 		
-		<pre class="file" id="file8" style="display: none">package executors
+		<pre class="file" id="file10" style="display: none">package executors
 
 import (
         "context"
@@ -858,7 +1015,7 @@ import (
 )
 
 func NewPoolScheduleExecutor(opts ..._PoolExecutorOption) ScheduledExecutor <span class="cov8" title="1">{
-        executor := _NewPoolExecutorService[any](opts...)
+        executor := internalNewPoolExecutorService[any](opts...)
         scheduleExecutor := PoolScheduleExecutor{
                 PoolExecutor: executor,
                 dispatcher:   cron.NewDispatcher[Runnable](executor.opts.Logger),
@@ -896,6 +1053,10 @@ func (p *PoolScheduleExecutor) Schedule(r Runnable, delay time.Duration) (Cancel
         <span class="cov8" title="1">return timer.Stop, nil</span>
 }
 
+func (p *PoolScheduleExecutor) ScheduleFunc(fn func(ctx context.Context), delay time.Duration) (CancelFunc, error) <span class="cov0" title="0">{
+        return p.Schedule(RunnableFunc(fn), delay)
+}</span>
+
 func (p *PoolScheduleExecutor) ScheduleAtFixRate(r Runnable, period time.Duration) (CancelFunc, error) <span class="cov8" title="1">{
         p.opts.Logger.Debug("start to schedule new task at fix rate", slog.Duration("period", period))
 
@@ -915,6 +1076,10 @@ func (p *PoolScheduleExecutor) ScheduleAtFixRate(r Runnable, period time.Duratio
         <span class="cov8" title="1">return ticker.Stop, nil</span>
 }
 
+func (p *PoolScheduleExecutor) ScheduleFuncAtFixRate(fn func(ctx context.Context), delay time.Duration) (CancelFunc, error) <span class="cov0" title="0">{
+        return p.ScheduleAtFixRate(RunnableFunc(fn), delay)
+}</span>
+
 func (p *PoolScheduleExecutor) ScheduleAtCronRate(r Runnable, rule CRONRule) (CancelFunc, error) <span class="cov8" title="1">{
         expr, err := cronexpr.ParseStrict(rule.Expr)
         if err != nil </span><span class="cov0" title="0">{
@@ -933,6 +1098,10 @@ func (p *PoolScheduleExecutor) ScheduleAtCronRate(r Runnable, rule CRONRule) (Ca
 
         return removeFunc, nil</span>
 }
+
+func (p *PoolScheduleExecutor) ScheduleFuncAtCronRate(fn func(ctx context.Context), rule CRONRule) (CancelFunc, error) <span class="cov0" title="0">{
+        return p.ScheduleAtCronRate(RunnableFunc(fn), rule)
+}</span>
 
 func (p *PoolScheduleExecutor) dispatchCRON() <span class="cov8" title="1">{
         routine.GoWithRecovery(p.opts.Logger, func() </span><span class="cov8" title="1">{
@@ -971,7 +1140,7 @@ func (p *PoolScheduleExecutor) Shutdown(ctx context.Context) error <span class="
 }
 </pre>
 		
-		<pre class="file" id="file9" style="display: none">package sleeper
+		<pre class="file" id="file11" style="display: none">package sleeper
 
 import (
         "time"
