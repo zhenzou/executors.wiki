@@ -67,7 +67,7 @@
 				
 				<option value="file5">github.com/zhenzou/executors/extentions.go (0.0%)</option>
 				
-				<option value="file6">github.com/zhenzou/executors/future_task.go (75.7%)</option>
+				<option value="file6">github.com/zhenzou/executors/future_task.go (76.4%)</option>
 				
 				<option value="file7">github.com/zhenzou/executors/options.go (38.5%)</option>
 				
@@ -363,8 +363,9 @@ func main() <span class="cov0" title="0">{
 
         f2, _ := executor.Submit(callable)
         // then, add callback when call succeed
-        f2.Then(func(val Person) </span><span class="cov0" title="0">{
+        f2.Then(func(val Person) error </span><span class="cov0" title="0">{
                 println("then name:", val.Name)
+                return nil
         }</span>)
 
         <span class="cov0" title="0">f3, _ := executor.Submit(callable)
@@ -684,7 +685,7 @@ func (f *FutureTask[T]) Get(ctx context.Context) (T, error) <span class="cov8" t
         }
 }
 
-func (f *FutureTask[T]) Then(thenFunc ThenFunction[T]) Future[T] <span class="cov8" title="1">{
+func (f *FutureTask[T]) Then(thenFunc ThenFunction[T]) NotThenableFuture[T] <span class="cov8" title="1">{
         f.thenFunc = thenFunc
         if f.Completed() </span><span class="cov0" title="0">{
                 f.postComplete()
@@ -692,7 +693,7 @@ func (f *FutureTask[T]) Then(thenFunc ThenFunction[T]) Future[T] <span class="co
         <span class="cov8" title="1">return f</span>
 }
 
-func (f *FutureTask[T]) Catch(catchFunc CatchFunction) Future[T] <span class="cov8" title="1">{
+func (f *FutureTask[T]) Catch(catchFunc CatchFunction) NotChainableFuture[T] <span class="cov8" title="1">{
         f.catchFunc = catchFunc
         if f.Completed() </span><span class="cov0" title="0">{
                 f.postComplete()
@@ -708,8 +709,9 @@ func (f *FutureTask[T]) report(state uint32) (T, error) <span class="cov8" title
                 return f.val, ErrFutureCanceled</span>
         case _StateError:<span class="cov8" title="1">
                 return f.val, f.err</span>
+        default:<span class="cov0" title="0">
+                panic(ErrInvalidState{state: f.state})</span>
         }
-        <span class="cov0" title="0">panic(ErrInvalidState{state: f.state})</span>
 }
 
 func (f *FutureTask[T]) completeValue(val T) <span class="cov8" title="1">{
@@ -739,8 +741,11 @@ func (f *FutureTask[T]) postComplete() <span class="cov8" title="1">{
                 }</span>
         } else<span class="cov8" title="1"> {
                 if f.thenFunc != nil </span><span class="cov8" title="1">{
-                        f.thenFunc(f.val)
-                }</span>
+                        err := f.thenFunc(f.val)
+                        if err != nil &amp;&amp; f.catchFunc != nil </span><span class="cov8" title="1">{
+                                f.catchFunc(err)
+                        }</span>
+                }
         }
 }
 
